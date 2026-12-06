@@ -6,11 +6,26 @@ import type {
   HealthMetric, HealthGoal, WellnessRecommendation, EmailSummary, Newsletter,
   ViralPost, AppSettings, AppNotification, LLMSettings
 } from '../types'
+import { migrateLLM, DEFAULT_ENDPOINT } from '../components/llm/llmService'
+import { findFreeSlot, blockMinutes, planOrder, toMin } from '../lib/logic'
+
+export const CATEGORY_COLORS: Record<TimeBlock['category'], string> = {
+  'work': '#6171f6',
+  'health': '#10b981',
+  'personal': '#f97316',
+  'learning': '#8b5cf6',
+  'admin': '#64748b',
+  'deep-work': '#ef4444',
+  'meeting': '#06b6d4',
+  'break': '#f59e0b',
+}
 
 const defaultLLM: LLMSettings = {
   enabled: false,
-  model: 'gpt-4o-mini',
+  provider: 'custom',
+  model: '',
   apiKey: '',
+  customEndpoint: DEFAULT_ENDPOINT,
   temperature: 0.7,
   maxTokens: 1000,
   categoryPrompts: {
@@ -32,8 +47,8 @@ const defaultSettings: AppSettings = {
   startOfWeek: 'monday',
   workingHours: { start: '09:00', end: '18:00' },
   notifications: true,
-  autoSync: false,
-  syncInterval: 30,
+  autoSchedule: true,
+  wipLimit: 3,
   rssFeeds: [
     'https://feeds.feedburner.com/entrepreneur/latest',
     'https://www.producthunt.com/feed',
@@ -42,6 +57,22 @@ const defaultSettings: AppSettings = {
   llm: defaultLLM,
 }
 
+/** Saved settings on top of defaults, so fields added in later versions get their default. */
+function mergeSettings(base: AppSettings, saved: any): AppSettings {
+  if (!saved || typeof saved !== 'object') return base
+  const { autoSync, syncInterval, ...rest } = saved // retired in 1.2.0
+  const llm = migrateLLM(saved.llm)
+  return {
+    ...base,
+    ...rest,
+    workingHours: { ...base.workingHours, ...(saved.workingHours || {}) },
+    llm: { ...base.llm, ...llm, categoryPrompts: { ...base.llm.categoryPrompts, ...(llm.categoryPrompts || {}) } },
+  }
+}
+
+const today = () => format(new Date(), 'yyyy-MM-dd')
+const isOpen = (t: Task) => t.status === 'todo' || t.status === 'in-progress'
+
 interface AppStore extends AppState {
   // Projects
   addProject: (p: Omit<Project, 'id' | 'createdAt' | 'updatedAt'>) => void
@@ -49,10 +80,17 @@ interface AppStore extends AppState {
   deleteProject: (id: string) => void
 
   // Tasks
-  addTask: (t: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>) => void
+  addTask: (t: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>, opts?: { quiet?: boolean }) => string
   updateTask: (id: string, updates: Partial<Task>) => void
   deleteTask: (id: string) => void
   toggleSubtask: (taskId: string, subtaskId: string) => void
+
+  // Sync between tasks and the calendar
+  /** Puts a task on the calendar. No date: the earliest free slot in the next 14 days. */
+  scheduleTask: (taskId: string, at?: { date: string; startTime?: string }) => TimeBlock | null
+  /** Fills free working time on `date` with unscheduled open tasks. Returns how many were placed. */
+  autoPlanDay: (date: string) => number
+  isScheduled: (taskId: string) => boolean
 
   // Time Blocks
   addTimeBlock: (tb: Omit<TimeBlock, 'id' | 'createdAt'>) => void
@@ -82,6 +120,8 @@ interface AppStore extends AppState {
   setEmails: (emails: EmailSummary[]) => void
   setNewsletters: (newsletters: Newsletter[]) => void
   addViralPost: (post: Omit<ViralPost, 'id' | 'generatedAt'>) => void
+  updateViralPost: (id: string, updates: Partial<ViralPost>) => void
+  deleteViralPost: (id: string) => void
   toggleSaveNewsletter: (id: string) => void
   toggleSaveViralPost: (id: string) => void
 
@@ -147,16 +187,33 @@ export const useAppStore = create<AppStore>((set, get) => ({
     get().saveToStorage()
   },
   deleteProject: (id) => {
-    set((s) => ({ projects: s.projects.filter((p) => p.id !== id) }))
+    // Keep the tasks and blocks (they are the user's work), drop the link and the
+    // project's milestones so nothing points at a project that no longer exists.
+    set((s) => ({
+      projects: s.projects.filter((p) => p.id !== id),
+      milestones: s.milestones.filter((m) => m.projectId !== id),
+      tasks: s.tasks.map((t) => t.projectId === id ? { ...t, projectId: undefined } : t),
+      timeBlocks: s.timeBlocks.map((b) => b.projectId === id ? { ...b, projectId: undefined } : b),
+    }))
     get().saveToStorage()
   },
 
   // Tasks
-  addTask: (t) => {
+  addTask: (t, opts) => {
     const now = new Date().toISOString()
     const task: Task = { ...t, id: uuidv4(), createdAt: now, updatedAt: now }
     set((s) => ({ tasks: [...s.tasks, task] }))
     get().saveToStorage()
+    if (get().settings.autoSchedule && isOpen(task)) {
+      const block = get().scheduleTask(task.id)
+      if (block && !opts?.quiet) {
+        get().addNotification({
+          type: 'info', title: 'Added to your calendar',
+          message: `"${task.title}" is on ${format(new Date(block.date + 'T00:00'), 'EEE MMM d')} at ${block.startTime}.`,
+        })
+      }
+    }
+    return task.id
   },
   updateTask: (id, updates) => {
     set((s) => ({
@@ -165,7 +222,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     get().saveToStorage()
   },
   deleteTask: (id) => {
-    set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }))
+    set((s) => ({
+      tasks: s.tasks.filter((t) => t.id !== id),
+      timeBlocks: s.timeBlocks.filter((b) => b.taskId !== id),
+    }))
     get().saveToStorage()
   },
   toggleSubtask: (taskId, subtaskId) => {
@@ -176,6 +236,51 @@ export const useAppStore = create<AppStore>((set, get) => ({
       } : t)
     }))
     get().saveToStorage()
+  },
+
+  // Sync
+  isScheduled: (taskId) => {
+    const d = today()
+    return get().timeBlocks.some((b) => b.taskId === taskId && b.date >= d)
+  },
+  scheduleTask: (taskId, at) => {
+    const s = get()
+    const task = s.tasks.find((t) => t.id === taskId)
+    if (!task) return null
+    const minutes = blockMinutes(task.estimatedMinutes)
+    const now = new Date()
+    const d0 = today()
+    const notBefore = (date: string) => date === d0 ? now.getHours() * 60 + now.getMinutes() : 0
+    let date: string | null = null
+    let startTime: string | null = null
+    if (at?.startTime) {
+      date = at.date
+      startTime = at.startTime
+    } else {
+      const days = at ? [at.date] : Array.from({ length: 14 }, (_, i) => format(new Date(now.getTime() + i * 86400000), 'yyyy-MM-dd'))
+      for (const day of days) {
+        startTime = findFreeSlot(s.timeBlocks, day, minutes, s.settings.workingHours, notBefore(day))
+        if (startTime) { date = day; break }
+      }
+    }
+    if (!date || !startTime) return null
+    const end = Math.min(toMin(startTime) + minutes, 24 * 60 - 1)
+    const category: TimeBlock['category'] = minutes >= 90 ? 'deep-work' : 'work'
+    const block: TimeBlock = {
+      id: uuidv4(), title: task.title, date, startTime,
+      endTime: `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`,
+      color: CATEGORY_COLORS[category], category, taskId: task.id, projectId: task.projectId,
+      recurring: 'none', createdAt: now.toISOString(),
+    }
+    set((st) => ({ timeBlocks: [...st.timeBlocks, block] }))
+    get().saveToStorage()
+    return block
+  },
+  autoPlanDay: (date) => {
+    const pending = planOrder(get().tasks.filter((t) => isOpen(t) && !get().isScheduled(t.id)))
+    let placed = 0
+    for (const t of pending) if (get().scheduleTask(t.id, { date })) placed++
+    return placed
   },
 
   // Time Blocks
@@ -276,11 +381,20 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set((s) => ({ viralPosts: [newPost, ...s.viralPosts] }))
     get().saveToStorage()
   },
+  updateViralPost: (id, updates) => {
+    set((s) => ({ viralPosts: s.viralPosts.map((p) => p.id === id ? { ...p, ...updates } : p) }))
+    get().saveToStorage()
+  },
+  deleteViralPost: (id) => {
+    set((s) => ({ viralPosts: s.viralPosts.filter((p) => p.id !== id) }))
+    get().saveToStorage()
+  },
   toggleSaveNewsletter: (id) => {
     set((s) => ({ newsletters: s.newsletters.map((n) => n.id === id ? { ...n, saved: !n.saved } : n) }))
   },
   toggleSaveViralPost: (id) => {
     set((s) => ({ viralPosts: s.viralPosts.map((p) => p.id === id ? { ...p, saved: !p.saved } : p) }))
+    get().saveToStorage()
   },
 
   // Settings
@@ -310,28 +424,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
   loadFromStorage: async () => {
     try {
       const api = (window as any).electronAPI
-      if (api) {
-        const data = await api.storeGet()
-        if (data && Object.keys(data).length > 0) {
-          set((s) => ({
-            projects: data.projects || s.projects,
-            tasks: data.tasks || s.tasks,
-            timeBlocks: data.timeBlocks || s.timeBlocks,
-            milestones: data.milestones || s.milestones,
-            visionBoards: data.visionBoards || s.visionBoards,
-            healthMetrics: data.healthMetrics || s.healthMetrics,
-            healthGoals: data.healthGoals || s.healthGoals,
-            viralPosts: data.viralPosts || s.viralPosts,
-            settings: data.settings ? { ...s.settings, ...data.settings, llm: { ...s.settings.llm, ...(data.settings.llm || {}) } } : s.settings,
-          }))
-        }
-      } else {
-        // Browser fallback
-        const raw = localStorage.getItem('pt-data')
-        if (raw) {
-          const data = JSON.parse(raw)
-          set((s) => ({ ...s, ...data }))
-        }
+      const data = api ? await api.storeGet() : JSON.parse(localStorage.getItem('pt-data') || 'null')
+      if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+        set((s) => ({
+          projects: Array.isArray(data.projects) ? data.projects : s.projects,
+          tasks: Array.isArray(data.tasks) ? data.tasks : s.tasks,
+          timeBlocks: Array.isArray(data.timeBlocks) ? data.timeBlocks : s.timeBlocks,
+          milestones: Array.isArray(data.milestones) ? data.milestones : s.milestones,
+          visionBoards: Array.isArray(data.visionBoards) ? data.visionBoards : s.visionBoards,
+          healthMetrics: Array.isArray(data.healthMetrics) ? data.healthMetrics : s.healthMetrics,
+          healthGoals: Array.isArray(data.healthGoals) ? data.healthGoals : s.healthGoals,
+          viralPosts: Array.isArray(data.viralPosts) ? data.viralPosts : s.viralPosts,
+          settings: mergeSettings(s.settings, data.settings),
+        }))
       }
     } catch (e) {
       console.error('Failed to load from storage', e)
@@ -386,9 +491,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         healthMetrics: Array.isArray(data.healthMetrics) ? data.healthMetrics : s.healthMetrics,
         healthGoals: Array.isArray(data.healthGoals) ? data.healthGoals : s.healthGoals,
         viralPosts: Array.isArray(data.viralPosts) ? data.viralPosts : s.viralPosts,
-        settings: data.settings
-          ? { ...s.settings, ...data.settings, llm: { ...s.settings.llm, ...(data.settings.llm || {}) } }
-          : s.settings,
+        settings: mergeSettings(s.settings, data.settings),
       }))
       get().saveToStorage()
       return true

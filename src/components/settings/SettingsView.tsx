@@ -1,21 +1,9 @@
 import { useRef, useState } from 'react'
-import { Settings, Sparkles, Mail, Rss, Bell, Palette, Save, Eye, EyeOff, Plus, Trash2, CheckCircle2, Info, HardDrive, Download, Upload, AlertTriangle } from 'lucide-react'
+import { Settings, Sparkles, Mail, Save, Eye, EyeOff, Plus, Trash2, CheckCircle2, Info, HardDrive, Download, Upload, AlertTriangle, Loader2, Search, Zap } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
 import { isWeb } from '../../lib/platform'
 import { motion } from 'framer-motion'
-import type { LLMModel } from '../../types'
-
-const LLM_MODELS: { id: LLMModel; label: string; provider: string }[] = [
-  { id: 'gpt-4o', label: 'GPT-4o', provider: 'OpenAI' },
-  { id: 'gpt-4o-mini', label: 'GPT-4o Mini', provider: 'OpenAI' },
-  { id: 'gpt-4-turbo', label: 'GPT-4 Turbo', provider: 'OpenAI' },
-  { id: 'gpt-3.5-turbo', label: 'GPT-3.5 Turbo', provider: 'OpenAI' },
-  { id: 'claude-3-5-sonnet', label: 'Claude 3.5 Sonnet', provider: 'Anthropic' },
-  { id: 'claude-3-haiku', label: 'Claude 3 Haiku', provider: 'Anthropic' },
-  { id: 'gemini-1.5-pro', label: 'Gemini 1.5 Pro', provider: 'Google' },
-  { id: 'gemini-1.5-flash', label: 'Gemini 1.5 Flash', provider: 'Google' },
-  { id: 'custom', label: 'Custom / Local', provider: 'Custom' },
-]
+import { PROVIDERS, DEFAULT_ENDPOINT, listModels, llmProblem, generateGenericResponse } from '../llm/llmService'
 
 const CATEGORY_LABELS: Record<string, string> = {
   projects: 'Projects',
@@ -37,6 +25,45 @@ export function SettingsView() {
   const [saved, setSaved] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
+  const [models, setModels] = useState<string[]>([])
+  const [busy, setBusy] = useState<'' | 'detect' | 'test'>('')
+  const [aiStatus, setAiStatus] = useState<{ ok: boolean; text: string } | null>(null)
+  const llm = settings.llm
+  const provider = PROVIDERS.find(p => p.id === llm.provider) || PROVIDERS[0]
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+
+  const detectModels = async () => {
+    setBusy('detect')
+    setAiStatus(null)
+    try {
+      const found = await listModels(llm)
+      setModels(found)
+      if (found.length && !found.includes(llm.model)) updateLLMSettings({ model: found[0] })
+      setAiStatus(found.length
+        ? { ok: true, text: `Connected. Found ${found.length} model${found.length > 1 ? 's' : ''}.` }
+        : { ok: false, text: 'Connected, but the server has no models yet. For Ollama run: ollama pull llama3.2' })
+    } catch (e: any) {
+      setAiStatus({ ok: false, text: e.message })
+    } finally {
+      setBusy('')
+    }
+  }
+
+  const testAI = async () => {
+    const problem = llmProblem({ ...llm, enabled: true })
+    if (problem) { setAiStatus({ ok: false, text: problem }); return }
+    setBusy('test')
+    setAiStatus(null)
+    try {
+      const reply = await generateGenericResponse({ ...llm, enabled: true, maxTokens: 60 }, 'tasks', 'Connection test', 'Reply with one short sentence confirming you are working.')
+      setAiStatus({ ok: true, text: `It works. ${llm.model} said: ${reply.trim().slice(0, 160)}` })
+      if (!llm.enabled) updateLLMSettings({ enabled: true })
+    } catch (e: any) {
+      setAiStatus({ ok: false, text: e.message })
+    } finally {
+      setBusy('')
+    }
+  }
 
   const handleExport = () => {
     const blob = new Blob([exportData()], { type: 'application/json' })
@@ -115,7 +142,7 @@ export function SettingsView() {
         {activeSection === 'ai' && (
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
             <h2 className="section-title">AI Configuration</h2>
-            <p className="text-sm text-slate-500 mb-6">Configure your LLM provider to enable AI-powered features across all modules. Your API key is stored locally and never sent to our servers.</p>
+            <p className="text-sm text-slate-500 mb-6">Use your own model on your own computer (no key, nothing leaves your machine), or bring a key from OpenAI, Anthropic or Google. Everything you enter here is stored on this device only.</p>
 
             <div className="space-y-5">
               {/* Enable/Disable */}
@@ -134,55 +161,134 @@ export function SettingsView() {
                 </div>
               </div>
 
-              {/* Model Selection */}
+              {/* Provider */}
               <div className="card">
-                <h3 className="text-sm font-semibold text-white mb-3">Model</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  {LLM_MODELS.map(model => (
+                <h3 className="text-sm font-semibold text-white mb-3">Where your AI runs</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {PROVIDERS.map(p => (
                     <button
-                      key={model.id}
-                      onClick={() => updateLLMSettings({ model: model.id })}
-                      className={`p-3 rounded-xl border text-left transition-all ${settings.llm.model === model.id ? 'border-primary-500 bg-primary-500/10' : 'border-white/5 hover:border-white/10 bg-white/3'}`}
+                      key={p.id}
+                      onClick={() => {
+                        if (p.id === llm.provider) return
+                        setModels([]); setAiStatus(null)
+                        updateLLMSettings({ provider: p.id, model: p.id === 'custom' ? '' : p.models[0] })
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all ${llm.provider === p.id ? 'border-primary-500 bg-primary-500/10' : 'border-white/5 hover:border-white/10 bg-white/3'}`}
                     >
-                      <div className="text-xs font-medium text-white">{model.label}</div>
-                      <div className="text-[10px] text-slate-500">{model.provider}</div>
+                      <div className="text-xs font-medium text-white">{p.label}</div>
+                      <div className="text-[10px] text-slate-500 leading-snug mt-0.5">{p.hint}</div>
                     </button>
                   ))}
                 </div>
               </div>
 
+              {/* Own model: server address */}
+              {llm.provider === 'custom' && (
+                <div className="card">
+                  <h3 className="text-sm font-semibold text-white mb-1">Model server address</h3>
+                  <p className="text-xs text-slate-500 mb-2">Ollama: http://localhost:11434 · LM Studio: http://localhost:1234 · Jan: http://localhost:1337</p>
+                  <div className="flex gap-2">
+                    <input
+                      className="input-field flex-1"
+                      placeholder={DEFAULT_ENDPOINT}
+                      value={llm.customEndpoint || ''}
+                      onChange={e => updateLLMSettings({ customEndpoint: e.target.value })}
+                    />
+                    <button onClick={detectModels} disabled={busy !== ''} className="btn-secondary flex-shrink-0">
+                      {busy === 'detect' ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+                      Detect models
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Model name */}
+              <div className="card">
+                <h3 className="text-sm font-semibold text-white mb-1">Model</h3>
+                <p className="text-xs text-slate-500 mb-2">
+                  {llm.provider === 'custom'
+                    ? 'Pick one Detect models found, or type the name exactly as your server lists it.'
+                    : 'Type any model your account can use. The list shows common choices.'}
+                </p>
+                {models.length > 0 ? (
+                  <select className="input-field" value={llm.model} onChange={e => updateLLMSettings({ model: e.target.value })}>
+                    {models.map(m => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                ) : (
+                  <>
+                    <input
+                      className="input-field"
+                      list="pt-model-suggestions"
+                      placeholder={provider.models[0]}
+                      value={llm.model}
+                      onChange={e => updateLLMSettings({ model: e.target.value })}
+                    />
+                    <datalist id="pt-model-suggestions">
+                      {provider.models.map(m => <option key={m} value={m} />)}
+                    </datalist>
+                  </>
+                )}
+              </div>
+
               {/* API Key */}
               <div className="card">
-                <h3 className="text-sm font-semibold text-white mb-1">API Key</h3>
-                <p className="text-xs text-slate-500 mb-3">Stored locally on your device. Never transmitted to external servers.</p>
+                <h3 className="text-sm font-semibold text-white mb-1">
+                  API Key {llm.provider === 'custom' && <span className="text-slate-500 font-normal">(optional)</span>}
+                </h3>
+                <p className="text-xs text-slate-500 mb-3">
+                  {llm.provider === 'custom'
+                    ? 'Leave this empty for a model on your own computer. Fill it in only if your server asks for one.'
+                    : isWeb
+                      ? 'Stored on this device. Each request passes through our relay to your provider so the browser can reach it; the key is forwarded, never stored or logged.'
+                      : 'Stored on this device and sent only to your provider.'}
+                </p>
                 <div className="relative">
                   <input
                     type={showApiKey ? 'text' : 'password'}
                     className="input-field pr-10"
-                    placeholder="sk-... or your API key"
-                    value={settings.llm.apiKey}
+                    placeholder={llm.provider === 'custom' ? 'Not needed for local models' : 'Your API key'}
+                    value={llm.apiKey}
                     onChange={e => updateLLMSettings({ apiKey: e.target.value })}
                   />
                   <button
                     onClick={() => setShowApiKey(!showApiKey)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                    aria-label={showApiKey ? 'Hide key' : 'Show key'}
                   >
                     {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
                   </button>
                 </div>
               </div>
 
-              {/* Custom Endpoint */}
-              {settings.llm.model === 'custom' && (
-                <div className="card">
-                  <h3 className="text-sm font-semibold text-white mb-1">Custom Endpoint</h3>
-                  <p className="text-xs text-slate-500 mb-2">For local models (Ollama, LM Studio) or custom API endpoints</p>
-                  <input
-                    className="input-field"
-                    placeholder="http://localhost:11434/v1"
-                    value={settings.llm.customEndpoint || ''}
-                    onChange={e => updateLLMSettings({ customEndpoint: e.target.value })}
-                  />
+              {/* Test */}
+              <div className="card">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Test it</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">Sends one short message to {llm.model || 'your model'} and turns AI on if it answers.</p>
+                  </div>
+                  <button onClick={testAI} disabled={busy !== ''} className="btn-primary">
+                    {busy === 'test' ? <Loader2 size={14} className="animate-spin" /> : <Zap size={14} />}
+                    Test connection
+                  </button>
+                </div>
+                {aiStatus && (
+                  <p className={`text-xs mt-3 p-2 rounded-lg ${aiStatus.ok ? 'bg-emerald-500/10 text-emerald-300' : 'bg-red-500/10 text-red-300'}`}>{aiStatus.text}</p>
+                )}
+              </div>
+
+              {/* One-time setup for own models */}
+              {llm.provider === 'custom' && (
+                <div className="flex items-start gap-3 p-3 rounded-xl bg-blue-500/10 border border-blue-500/20">
+                  <Info size={16} className="text-blue-400 mt-0.5 flex-shrink-0" />
+                  <div className="text-xs text-blue-200/90 leading-relaxed space-y-2">
+                    <p className="font-medium text-blue-300">Setting up a model on your computer</p>
+                    <p><b>Ollama:</b> install from ollama.com, then run <code className="px-1 rounded bg-black/30">ollama pull llama3.2</code>.
+                      {isWeb && <> Because this app runs in your browser, Ollama has to allow this site once. Quit Ollama from the tray, then in PowerShell run <code className="px-1 rounded bg-black/30 break-all">setx OLLAMA_ORIGINS "{origin}"</code> and start Ollama again (Mac: <code className="px-1 rounded bg-black/30 break-all">launchctl setenv OLLAMA_ORIGINS "{origin}"</code>).</>}
+                    </p>
+                    <p><b>LM Studio:</b> open the Developer tab, start the server{isWeb && ', and switch on "Enable CORS"'}. Address: http://localhost:1234</p>
+                    {isWeb && <p>If your browser asks whether this site may access apps on your device, choose Allow. Requests go straight from this page to your computer; nothing passes through our servers.</p>}
+                  </div>
                 </div>
               )}
 
@@ -460,6 +566,32 @@ export function SettingsView() {
                       <option value="sunday">Sunday</option>
                     </select>
                   </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm text-white">Auto-schedule new tasks</div>
+                      <div className="text-xs text-slate-500">New tasks go straight into the next free slot in your work hours, so Time Blocks, Timeline and the Board stay in step</div>
+                    </div>
+                    <button
+                      onClick={() => updateSettings({ autoSchedule: !settings.autoSchedule })}
+                      aria-pressed={settings.autoSchedule}
+                      aria-label="Auto-schedule new tasks"
+                      className={`relative w-12 h-6 rounded-full transition-colors flex-shrink-0 ${settings.autoSchedule ? 'bg-primary-600' : 'bg-white/10'}`}
+                    >
+                      <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-transform ${settings.autoSchedule ? 'left-7' : 'left-1'}`} />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm text-white">Board focus limit</div>
+                      <div className="text-xs text-slate-500">How many cards can sit in In Progress before the Board warns you. Fewer means deeper work</div>
+                    </div>
+                    <input
+                      type="number" min={1} max={20}
+                      className="input-field w-20"
+                      value={settings.wipLimit}
+                      onChange={e => updateSettings({ wipLimit: Math.max(1, Math.min(20, +e.target.value || 3)) })}
+                    />
+                  </div>
                   <div className="flex items-center justify-between">
                     <div>
                       <div className="text-sm text-white">Notifications</div>
@@ -479,9 +611,9 @@ export function SettingsView() {
                 <h3 className="text-sm font-semibold text-white mb-2">About</h3>
                 <div className="space-y-1 text-xs text-slate-500">
                   <div className="flex justify-between"><span>App Name</span><span className="text-slate-400">PT Time Block Timeline</span></div>
-                  <div className="flex justify-between"><span>Version</span><span className="text-slate-400">1.1.1</span></div>
-                  <div className="flex justify-between"><span>Storage</span><span className="text-slate-400">{isWeb ? 'This browser (local storage)' : 'Local file (encrypted)'}</span></div>
-                  <div className="flex justify-between"><span>AI Tokens</span><span className="text-slate-400">Direct API (no proxy)</span></div>
+                  <div className="flex justify-between"><span>Version</span><span className="text-slate-400">{__APP_VERSION__}</span></div>
+                  <div className="flex justify-between"><span>Storage</span><span className="text-slate-400">{isWeb ? 'This browser (local storage)' : 'Local file on this computer'}</span></div>
+                  <div className="flex justify-between"><span>AI</span><span className="text-slate-400">{llm.provider === 'custom' ? 'Your own model, direct' : isWeb ? 'Your key, via relay' : 'Your key, direct'}</span></div>
                 </div>
               </div>
             </div>

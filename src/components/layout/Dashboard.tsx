@@ -5,11 +5,13 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
 import { motion } from 'framer-motion'
+import { blocksOn } from '../../lib/logic'
 
 export function Dashboard() {
-  const { projects, tasks, timeBlocks, wellnessRecs, healthGoals, setActiveView, selectedDate } = useAppStore()
+  const { projects, tasks, timeBlocks, wellnessRecs, healthGoals, setActiveView, autoPlanDay, isScheduled, addNotification } = useAppStore()
   const today = format(new Date(), 'yyyy-MM-dd')
-  const todayBlocks = timeBlocks.filter((b) => b.date === today)
+  const todayBlocks = blocksOn(timeBlocks, today).sort((a, b) => a.startTime.localeCompare(b.startTime))
+  const unscheduled = tasks.filter((t) => (t.status === 'todo' || t.status === 'in-progress') && !isScheduled(t.id)).length
   const pendingTasks = tasks.filter((t) => t.status !== 'done')
   const activeProjects = projects.filter((p) => p.status !== 'done')
   const completedToday = tasks.filter((t) => t.status === 'done' && t.updatedAt?.startsWith(today))
@@ -73,9 +75,24 @@ export function Dashboard() {
               <Calendar size={16} className="text-primary-400" />
               Today's Schedule
             </h2>
-            <button onClick={() => setActiveView('timeblock')} className="text-xs text-primary-400 hover:text-primary-300 flex items-center gap-1">
-              Manage <ArrowRight size={10} />
-            </button>
+            <div className="flex items-center gap-3">
+              {unscheduled > 0 && (
+                <button
+                  onClick={() => {
+                    const n = autoPlanDay(today)
+                    addNotification(n
+                      ? { type: 'success', title: 'Day planned', message: `${n} task${n > 1 ? 's' : ''} placed in your free time today.` }
+                      : { type: 'info', title: 'Day is full', message: 'No free time left in your work hours today.' })
+                  }}
+                  className="text-xs text-primary-400 hover:text-primary-300"
+                >
+                  Plan my day ({unscheduled} unscheduled)
+                </button>
+              )}
+              <button onClick={() => setActiveView('timeblock')} className="text-xs text-primary-400 hover:text-primary-300 flex items-center gap-1">
+                Manage <ArrowRight size={10} />
+              </button>
+            </div>
           </div>
           {todayBlocks.length === 0 ? (
             <div className="text-center py-8">

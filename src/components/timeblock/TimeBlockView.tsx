@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Plus, Clock, ChevronLeft, ChevronRight, Trash2, Edit, CheckCircle2 } from 'lucide-react'
-import { useAppStore } from '../../store/appStore'
+import { Plus, Clock, ChevronLeft, ChevronRight, Trash2, CheckCircle2, Circle, Wand2, Repeat } from 'lucide-react'
+import { useAppStore, CATEGORY_COLORS } from '../../store/appStore'
+import { blocksOn } from '../../lib/logic'
 import { format, addDays, subDays, parseISO } from 'date-fns'
 import { motion, AnimatePresence } from 'framer-motion'
 import { LLMPromptButton } from '../llm/LLMPromptButton'
@@ -8,16 +9,6 @@ import type { TimeBlock } from '../../types'
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i)
 const CATEGORIES = ['work', 'health', 'personal', 'learning', 'admin', 'deep-work', 'meeting', 'break'] as const
-const CATEGORY_COLORS: Record<string, string> = {
-  'work': '#6171f6',
-  'health': '#10b981',
-  'personal': '#f97316',
-  'learning': '#8b5cf6',
-  'admin': '#64748b',
-  'deep-work': '#ef4444',
-  'meeting': '#06b6d4',
-  'break': '#f59e0b',
-}
 
 function timeToMinutes(time: string): number {
   const [h, m] = time.split(':').map(Number)
@@ -25,12 +16,27 @@ function timeToMinutes(time: string): number {
 }
 
 export function TimeBlockView() {
-  const { timeBlocks, addTimeBlock, updateTimeBlock, deleteTimeBlock, selectedDate, setSelectedDate, settings } = useAppStore()
+  const { timeBlocks, tasks, projects, addTimeBlock, updateTimeBlock, deleteTimeBlock, updateTask, scheduleTask, autoPlanDay, isScheduled, addNotification, selectedDate, setSelectedDate, settings } = useAppStore()
   const [showModal, setShowModal] = useState(false)
   const [editBlock, setEditBlock] = useState<TimeBlock | null>(null)
   const [clickedHour, setClickedHour] = useState<number | null>(null)
+  const [dropHour, setDropHour] = useState<number | null>(null)
 
-  const dayBlocks = timeBlocks.filter(b => b.date === selectedDate)
+  const dayBlocks = blocksOn(timeBlocks, selectedDate)
+  const taskOf = (id?: string) => tasks.find(t => t.id === id)
+  const unscheduled = tasks.filter(t => (t.status === 'todo' || t.status === 'in-progress') && !isScheduled(t.id))
+
+  const planDay = () => {
+    const n = autoPlanDay(selectedDate)
+    addNotification(n
+      ? { type: 'success', title: 'Day planned', message: `${n} task${n > 1 ? 's' : ''} placed in your free time.` }
+      : { type: 'info', title: 'Nothing placed', message: unscheduled.length ? 'No free slot in your work hours for the remaining tasks.' : 'Every open task already has a slot.' })
+  }
+
+  const placeTask = (taskId: string, hour?: number) => {
+    const block = scheduleTask(taskId, { date: selectedDate, startTime: hour === undefined ? undefined : `${String(hour).padStart(2, '0')}:00` })
+    if (!block) addNotification({ type: 'info', title: 'No free slot', message: 'That day has no free time left in your work hours.' })
+  }
 
   const handlePrevDay = () => setSelectedDate(format(subDays(parseISO(selectedDate), 1), 'yyyy-MM-dd'))
   const handleNextDay = () => setSelectedDate(format(addDays(parseISO(selectedDate), 1), 'yyyy-MM-dd'))
@@ -62,8 +68,15 @@ export function TimeBlockView() {
         </div>
         <div className="flex items-center gap-2">
           {settings.llm.enabled && (
-            <LLMPromptButton category="timeblock" context="Suggest an optimal time blocking schedule for today" />
+            <LLMPromptButton
+              category="timeblock"
+              context={`Date: ${selectedDate}. Work hours ${settings.workingHours.start}-${settings.workingHours.end}. Already booked: ${dayBlocks.map(b => `${b.startTime}-${b.endTime} ${b.title}`).join('; ') || 'nothing'}. Open tasks: ${unscheduled.map(t => `${t.title} (${t.estimatedMinutes || 30} min, ${t.priority})`).join('; ') || 'none'}.`}
+            />
           )}
+          <button onClick={planDay} className="btn-secondary" title="Fill free work time with unscheduled tasks">
+            <Wand2 size={16} />
+            Plan my day
+          </button>
           <button onClick={() => { setEditBlock(null); setClickedHour(9); setShowModal(true) }} className="btn-primary">
             <Plus size={16} />
             Add Block
@@ -90,6 +103,31 @@ export function TimeBlockView() {
           Today
         </button>
       </div>
+
+      {/* Unscheduled tasks: click to place, or drag onto an hour */}
+      {unscheduled.length > 0 && (
+        <div className="px-4 sm:px-6 py-2 border-b border-white/5 flex-shrink-0">
+          <div className="text-[11px] text-slate-500 mb-1.5">Not on the calendar yet ({unscheduled.length}). Click to place in the next free slot, or drag onto an hour.</div>
+          <div className="flex gap-1.5 overflow-x-auto scrollable pb-1">
+            {unscheduled.slice(0, 30).map(t => {
+              const p = projects.find(x => x.id === t.projectId)
+              return (
+                <button
+                  key={t.id}
+                  draggable
+                  onDragStart={e => e.dataTransfer.setData('text/task', t.id)}
+                  onClick={() => placeTask(t.id)}
+                  className="flex-shrink-0 flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border border-white/10 bg-white/3 text-slate-300 hover:text-white hover:border-primary-500/50 cursor-grab"
+                  title={`${t.estimatedMinutes || 30} min · ${t.priority} priority`}
+                >
+                  {p && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: p.color }} />}
+                  {t.title.length > 40 ? t.title.slice(0, 38) + '…' : t.title}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Category Legend */}
       <div className="flex items-center gap-3 px-4 sm:px-6 py-2 border-b border-white/5 flex-shrink-0 flex-wrap">
@@ -119,8 +157,11 @@ export function TimeBlockView() {
             {HOURS.map(hour => (
               <div
                 key={hour}
-                className="h-16 border-b border-white/5 cursor-pointer hover:bg-white/2 transition-colors group"
+                className={`h-16 border-b border-white/5 cursor-pointer hover:bg-white/2 transition-colors group ${dropHour === hour ? 'bg-primary-500/10' : ''}`}
                 onClick={() => handleGridClick(hour)}
+                onDragOver={e => { if (e.dataTransfer.types.includes('text/task')) { e.preventDefault(); setDropHour(hour) } }}
+                onDragLeave={() => setDropHour(h => (h === hour ? null : h))}
+                onDrop={e => { e.preventDefault(); setDropHour(null); const id = e.dataTransfer.getData('text/task'); if (id) placeTask(id, hour) }}
               >
                 <div className="h-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                   <span className="text-xs text-slate-600">+ Add block</span>
@@ -131,6 +172,8 @@ export function TimeBlockView() {
             {/* Time blocks */}
             {dayBlocks.map(block => {
               const { top, height } = getBlockStyle(block)
+              const task = taskOf(block.taskId)
+              const done = task?.status === 'done'
               return (
                 <motion.div
                   key={block.id}
@@ -140,17 +183,31 @@ export function TimeBlockView() {
                   style={{
                     top: `${top}px`,
                     height: `${height}px`,
-                    backgroundColor: block.color + 'cc',
+                    backgroundColor: block.color + (done ? '55' : 'cc'),
                     borderLeft: `3px solid ${block.color}`,
                   }}
                   onClick={(e) => { e.stopPropagation(); setEditBlock(block); setShowModal(true) }}
                 >
                   <div className="flex items-start justify-between h-full">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white truncate">{block.title}</div>
+                    <div className="min-w-0 flex items-start gap-1.5">
+                      {task && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); updateTask(task.id, { status: done ? 'todo' : 'done' }) }}
+                          className="mt-0.5 text-white/80 hover:text-white flex-shrink-0"
+                          aria-label={done ? `Mark ${task.title} not done` : `Mark ${task.title} done`}
+                        >
+                          {done ? <CheckCircle2 size={12} /> : <Circle size={12} />}
+                        </button>
+                      )}
+                      <div className="min-w-0">
+                      <div className={`text-xs font-semibold text-white truncate ${done ? 'line-through' : ''}`}>
+                        {block.recurring && block.recurring !== 'none' && <Repeat size={9} className="inline mr-1 -mt-0.5" />}
+                        {block.title}
+                      </div>
                       {height > 32 && (
                         <div className="text-[10px] text-white/70">{block.startTime} – {block.endTime}</div>
                       )}
+                      </div>
                     </div>
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
                       <button
@@ -195,11 +252,14 @@ function TimeBlockModal({ block, defaultHour, date, onClose, onSave }: {
   onSave: (data: Omit<TimeBlock, 'id' | 'createdAt'>) => void
 }) {
   const pad = (n: number) => n.toString().padStart(2, '0')
+  const { tasks } = useAppStore()
+  const linkable = tasks.filter(t => t.status !== 'done' || t.id === block?.taskId)
   const [form, setForm] = useState({
+    taskId: block?.taskId || '',
     title: block?.title || '',
     date: block?.date || date,
     startTime: block?.startTime || `${pad(defaultHour)}:00`,
-    endTime: block?.endTime || `${pad(defaultHour + 1)}:00`,
+    endTime: block?.endTime || (defaultHour >= 23 ? '23:59' : `${pad(defaultHour + 1)}:00`),
     color: block?.color || CATEGORY_COLORS['work'],
     category: block?.category || 'work' as TimeBlock['category'],
     notes: block?.notes || '',
@@ -208,9 +268,13 @@ function TimeBlockModal({ block, defaultHour, date, onClose, onSave }: {
   })
 
   const handleSave = () => {
-    if (!form.title.trim()) return
+    const task = tasks.find(t => t.id === form.taskId)
+    const title = form.title.trim() || task?.title || ''
+    if (!title || form.endTime <= form.startTime) return
     onSave({
-      title: form.title,
+      taskId: task?.id,
+      projectId: task?.projectId,
+      title,
       date: form.date,
       startTime: form.startTime,
       endTime: form.endTime,
@@ -240,7 +304,15 @@ function TimeBlockModal({ block, defaultHour, date, onClose, onSave }: {
 
         <div className="space-y-3">
           <div>
-            <label className="text-xs text-slate-400 mb-1 block">Title *</label>
+            <label className="text-xs text-slate-400 mb-1 block">Task (optional)</label>
+            <select className="input-field" value={form.taskId} onChange={e => setForm(f => ({ ...f, taskId: e.target.value }))}>
+              <option value="">Not linked to a task</option>
+              {linkable.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label className="text-xs text-slate-400 mb-1 block">Title {form.taskId ? '(defaults to the task)' : '*'}</label>
             <input className="input-field" placeholder="e.g. Deep Work Session" value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} />
           </div>
 

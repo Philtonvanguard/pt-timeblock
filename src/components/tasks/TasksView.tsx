@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus, CheckSquare, Trash2, Edit, ChevronDown, ChevronRight, Circle, CheckCircle2, Clock, Flag } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { motion, AnimatePresence } from 'framer-motion'
 import { LLMPromptButton } from '../llm/LLMPromptButton'
 import type { Task, Priority, Status, Subtask } from '../../types'
@@ -135,7 +135,7 @@ export function TasksView() {
                             {task.dueDate && (
                               <div className="flex items-center gap-1 text-xs text-slate-500">
                                 <Clock size={10} />
-                                <span>{format(new Date(task.dueDate), 'MMM d')}</span>
+                                <span>{format(parseISO(task.dueDate), 'MMM d')}</span>
                               </div>
                             )}
                             {project && (
@@ -224,18 +224,19 @@ export function TasksView() {
   )
 }
 
-function TaskModal({ task, onClose, onSave }: {
+export function TaskModal({ task, onClose, onSave, defaults }: {
   task: Task | null
   onClose: () => void
   onSave: (data: Omit<Task, 'id' | 'createdAt' | 'updatedAt'>) => void
+  defaults?: { status?: Status; projectId?: string }
 }) {
   const { projects } = useAppStore()
   const [form, setForm] = useState({
     title: task?.title || '',
     description: task?.description || '',
-    status: (task?.status || 'todo') as Status,
+    status: (task?.status || defaults?.status || 'todo') as Status,
     priority: (task?.priority || 'medium') as Priority,
-    projectId: task?.projectId || '',
+    projectId: task?.projectId || defaults?.projectId || '',
     dueDate: task?.dueDate || '',
     estimatedMinutes: task?.estimatedMinutes || 30,
     tags: task?.tags?.join(', ') || '',

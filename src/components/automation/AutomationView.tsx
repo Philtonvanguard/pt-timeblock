@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Zap, Mail, Rss, TrendingUp, RefreshCw, Bookmark, BookmarkCheck, Copy, Check, Loader2, Send, ExternalLink, AlertCircle, Sparkles } from 'lucide-react'
+import { Zap, Mail, Rss, TrendingUp, RefreshCw, Bookmark, BookmarkCheck, Copy, Check, Loader2, ExternalLink, AlertCircle, Sparkles, Share2, Pencil, Trash2, Send } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
 import { motion, AnimatePresence } from 'framer-motion'
-import { generateViralPost, summarizeNewsletter } from '../llm/llmService'
+import { generateViralPost, summarizeNewsletter, llmProblem } from '../llm/llmService'
+import { composeUrl, postText } from '../../lib/logic'
 import type { ViralPost, Newsletter, EmailSummary } from '../../types'
 import { v4 as uuidv4 } from 'uuid'
 import { format } from 'date-fns'
@@ -13,7 +14,12 @@ const PLATFORMS: { id: ViralPost['platform']; label: string; icon: React.Compone
   { id: 'instagram', label: 'Instagram', icon: Zap, color: '#E1306C' },
   { id: 'threads', label: 'Threads', icon: Zap, color: '#6366f1' },
   { id: 'facebook', label: 'Facebook', icon: Zap, color: '#1877F2' },
+  { id: 'reddit', label: 'Reddit', icon: Zap, color: '#FF4500' },
 ]
+
+// Where "Post" lands. X, LinkedIn, Threads and Reddit open with the text filled in;
+// Facebook and Instagram have no prefill link, so the text is on the clipboard.
+const PREFILLS = new Set<ViralPost['platform']>(['twitter', 'linkedin', 'threads', 'reddit'])
 
 const TONES: ViralPost['tone'][] = ['professional', 'casual', 'inspirational', 'educational', 'entertaining']
 
@@ -58,9 +64,15 @@ const SAMPLE_EMAILS: EmailSummary[] = [
   },
 ]
 
-export function AutomationView() {
-  const { emails, newsletters, viralPosts, setEmails, setNewsletters, addViralPost, toggleSaveNewsletter, toggleSaveViralPost, settings, addNotification } = useAppStore()
-  const [activeTab, setActiveTab] = useState<'emails' | 'newsletters' | 'posts'>('emails')
+export function PostsView() {
+  return <AutomationView only="posts" />
+}
+
+export function AutomationView({ only }: { only?: 'posts' }) {
+  const { emails, newsletters, viralPosts, setEmails, setNewsletters, addViralPost, updateViralPost, deleteViralPost, toggleSaveNewsletter, toggleSaveViralPost, settings, addNotification } = useAppStore()
+  const [activeTab, setActiveTab] = useState<'emails' | 'newsletters' | 'posts'>(only || 'emails')
+  const [extra, setExtra] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [isLoadingEmails, setIsLoadingEmails] = useState(false)
   const [isLoadingNewsletters, setIsLoadingNewsletters] = useState(false)
   const [isGeneratingPost, setIsGeneratingPost] = useState(false)
@@ -74,7 +86,7 @@ export function AutomationView() {
     // Simulate email fetch (in production, this would use the CLI/IMAP)
     await new Promise(r => setTimeout(r, 1500))
     setEmails(SAMPLE_EMAILS)
-    addNotification({ type: 'success', title: 'Emails Synced', message: `${SAMPLE_EMAILS.length} emails fetched and categorized.` })
+    addNotification({ type: 'info', title: 'Sample inbox', message: 'Live email sync is not connected yet, so this is a sample inbox.' })
     setIsLoadingEmails(false)
   }
 
@@ -82,7 +94,7 @@ export function AutomationView() {
     setIsLoadingNewsletters(true)
     await new Promise(r => setTimeout(r, 1500))
     setNewsletters(SAMPLE_NEWSLETTERS)
-    addNotification({ type: 'success', title: 'Newsletters Fetched', message: `${SAMPLE_NEWSLETTERS.length} newsletters loaded from your RSS feeds.` })
+    addNotification({ type: 'info', title: 'Sample newsletters', message: 'Live RSS fetching is not connected yet, so these are samples.' })
     setIsLoadingNewsletters(false)
   }
 
@@ -91,13 +103,14 @@ export function AutomationView() {
       addNotification({ type: 'warning', title: 'Topic Required', message: 'Enter a topic for your viral post.' })
       return
     }
-    if (!settings.llm.enabled || !settings.llm.apiKey) {
-      addNotification({ type: 'warning', title: 'AI Required', message: 'Enable AI in Settings to generate viral posts.' })
+    const problem = llmProblem(settings.llm)
+    if (problem) {
+      addNotification({ type: 'warning', title: 'AI not ready', message: problem })
       return
     }
     setIsGeneratingPost(true)
     try {
-      const result = await generateViralPost(settings.llm, postPlatform, postTopic, postTone, settings.llm.categoryPrompts.viralPosts)
+      const result = await generateViralPost(settings.llm, postPlatform, postTopic, postTone, extra)
       addViralPost({
         platform: postPlatform,
         content: result.content,
@@ -117,9 +130,29 @@ export function AutomationView() {
   }
 
   const handleCopy = (id: string, text: string) => {
-    navigator.clipboard.writeText(text)
+    navigator.clipboard?.writeText(text).catch(() => {})
     setCopiedId(id)
     setTimeout(() => setCopiedId(null), 2000)
+  }
+
+  const openExternal = (url: string) => {
+    const api = (window as any).electronAPI
+    if (api?.openExternal) api.openExternal(url)
+    else window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  const handlePost = (post: ViralPost) => {
+    handleCopy(post.id, post.platform === 'reddit' ? post.content : postText(post))
+    openExternal(composeUrl(post))
+    if (!PREFILLS.has(post.platform)) {
+      addNotification({ type: 'info', title: 'Copied', message: `Your post is on the clipboard. Paste it into ${post.platform}.` })
+    }
+  }
+
+  const handleShare = async (post: ViralPost) => {
+    try {
+      await navigator.share({ title: post.hook || post.topic, text: postText(post) })
+    } catch { /* user closed the share sheet */ }
   }
 
   const categoryColors: Record<EmailSummary['category'], string> = {
@@ -136,15 +169,15 @@ export function AutomationView() {
       <div className="flex items-center justify-between px-6 py-4 border-b border-white/5 flex-shrink-0">
         <div>
           <h1 className="text-xl font-bold text-white flex items-center gap-2">
-            <Zap size={20} className="text-amber-400" />
-            Automation Hub
+            {only ? <TrendingUp size={20} className="text-amber-400" /> : <Zap size={20} className="text-amber-400" />}
+            {only ? 'Viral Posts' : 'Automation Hub'}
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">Email triage, newsletters, and viral content — all in one place</p>
+          <p className="text-xs text-slate-500 mt-0.5">{only ? 'Write a post with your AI, then send it to X, LinkedIn, Threads, Reddit, Facebook or Instagram' : 'Email triage, newsletters, and viral content in one place'}</p>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 px-6 py-3 border-b border-white/5 flex-shrink-0">
+      <div className={`${only ? 'hidden' : 'flex'} items-center gap-1 px-6 py-3 border-b border-white/5 flex-shrink-0`}>
         {[
           { id: 'emails', label: 'Email Triage', icon: Mail, count: emails.filter(e => !e.read).length },
           { id: 'newsletters', label: 'Newsletters', icon: Rss, count: newsletters.length },
@@ -169,7 +202,7 @@ export function AutomationView() {
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto scrollable p-6">
+      <div className="flex-1 overflow-y-auto scrollable p-4 sm:p-6">
         {/* Email Triage */}
         {activeTab === 'emails' && (
           <div>
@@ -277,11 +310,12 @@ export function AutomationView() {
                         {settings.llm.enabled && (
                           <button
                             onClick={async () => {
-                              if (!settings.llm.apiKey) return
                               try {
                                 const summary = await summarizeNewsletter(settings.llm, nl.summary)
                                 addNotification({ type: 'info', title: 'AI Summary', message: summary.substring(0, 100) + '...' })
-                              } catch {}
+                              } catch (e: any) {
+                                addNotification({ type: 'error', title: 'AI error', message: e.message })
+                              }
                             }}
                             className="text-violet-400 hover:text-violet-300"
                           >
@@ -306,7 +340,7 @@ export function AutomationView() {
             <div className="mb-6">
               <h2 className="section-title">Generate Viral Post</h2>
               <div className="card">
-                <div className="grid grid-cols-2 gap-3 mb-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Platform</label>
                     <div className="flex flex-wrap gap-1.5">
@@ -350,6 +384,18 @@ export function AutomationView() {
                     onKeyDown={e => e.key === 'Enter' && handleGeneratePost()}
                   />
                 </div>
+                <div className="mb-3">
+                  <label className="text-xs text-slate-400 mb-1 block">Extra instructions (optional)</label>
+                  <input
+                    className="input-field"
+                    placeholder="e.g. mention my free app, keep it under 100 words, no emojis"
+                    value={extra}
+                    onChange={e => setExtra(e.target.value)}
+                  />
+                </div>
+                {llmProblem(settings.llm) && (
+                  <p className="text-xs text-amber-300 mb-3">{llmProblem(settings.llm)}</p>
+                )}
                 <button onClick={handleGeneratePost} disabled={isGeneratingPost || !postTopic.trim()} className="btn-primary w-full justify-center disabled:opacity-50">
                   {isGeneratingPost ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
                   {isGeneratingPost ? 'Generating...' : 'Generate Viral Post'}
@@ -390,12 +436,31 @@ export function AutomationView() {
                                 : <Bookmark size={14} className="text-slate-600 hover:text-slate-400 transition-colors" />
                               }
                             </button>
-                            <button onClick={() => handleCopy(post.id, post.content)} className="btn-ghost p-1">
+                            <button onClick={() => handleCopy(post.id, postText(post))} className="btn-ghost p-1" title="Copy post" aria-label="Copy post">
                               {copiedId === post.id ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                            </button>
+                            <button onClick={() => setEditingId(editingId === post.id ? null : post.id)} className="btn-ghost p-1" title="Edit" aria-label="Edit post">
+                              <Pencil size={12} />
+                            </button>
+                            <button onClick={() => deleteViralPost(post.id)} className="btn-ghost p-1 hover:text-red-400" title="Delete" aria-label="Delete post">
+                              <Trash2 size={12} />
                             </button>
                           </div>
                         </div>
-                        <p className="text-sm text-slate-300 leading-relaxed mb-2 whitespace-pre-wrap">{post.content}</p>
+                        {post.platform === 'reddit' && post.hook && editingId !== post.id && (
+                          <p className="text-sm font-semibold text-white mb-1">{post.hook}</p>
+                        )}
+                        {editingId === post.id ? (
+                          <div className="space-y-2 mb-2">
+                            {post.platform === 'reddit' && (
+                              <input className="input-field text-sm" value={post.hook} onChange={e => updateViralPost(post.id, { hook: e.target.value })} placeholder="Post title" />
+                            )}
+                            <textarea className="input-field text-sm h-40" value={post.content} onChange={e => updateViralPost(post.id, { content: e.target.value })} />
+                            <button onClick={() => setEditingId(null)} className="btn-secondary text-xs"><Check size={12} /> Done editing</button>
+                          </div>
+                        ) : (
+                          <p className="text-sm text-slate-300 leading-relaxed mb-2 whitespace-pre-wrap">{post.content}</p>
+                        )}
                         {post.hashtags.length > 0 && (
                           <div className="flex flex-wrap gap-1">
                             {post.hashtags.map(tag => (
@@ -403,8 +468,20 @@ export function AutomationView() {
                             ))}
                           </div>
                         )}
-                        <div className="text-xs text-slate-600 mt-2">
-                          Topic: {post.topic} · {format(new Date(post.generatedAt), 'MMM d, h:mm a')}
+                        <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                          <div className="text-xs text-slate-600">
+                            Topic: {post.topic} · {format(new Date(post.generatedAt), 'MMM d, h:mm a')}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {typeof navigator !== 'undefined' && 'share' in navigator && (
+                              <button onClick={() => handleShare(post)} className="btn-secondary text-xs px-3 py-1.5">
+                                <Share2 size={12} /> Share
+                              </button>
+                            )}
+                            <button onClick={() => handlePost(post)} className="btn-primary text-xs px-3 py-1.5">
+                              <Send size={12} /> {PREFILLS.has(post.platform) ? `Post to ${platform?.label || post.platform}` : `Copy and open ${platform?.label || post.platform}`}
+                            </button>
+                          </div>
                         </div>
                       </motion.div>
                     )

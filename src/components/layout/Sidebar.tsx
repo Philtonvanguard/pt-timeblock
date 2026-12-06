@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, FolderKanban, CheckSquare, Clock, GitBranch,
   Image, Heart, Zap, Settings, ChevronLeft, ChevronRight,
-  Sparkles, X
+  Sparkles, X, SquareKanban, TrendingUp
 } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
 import { isWeb } from '../../lib/platform'
@@ -10,10 +10,12 @@ const navItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'main' },
   { id: 'projects', label: 'Projects', icon: FolderKanban, group: 'productivity' },
   { id: 'tasks', label: 'Tasks', icon: CheckSquare, group: 'productivity' },
+  { id: 'board', label: 'Board', icon: SquareKanban, group: 'productivity' },
   { id: 'timeblock', label: 'Time Blocks', icon: Clock, group: 'productivity' },
   { id: 'timeline', label: 'Timeline', icon: GitBranch, group: 'productivity' },
   { id: 'visionboard', label: 'Vision Board', icon: Image, group: 'focus' },
   { id: 'health', label: 'Health Pro', icon: Heart, group: 'focus' },
+  { id: 'posts', label: 'Viral Posts', icon: TrendingUp, group: 'automation' },
   { id: 'automation', label: 'Automation', icon: Zap, group: 'automation' },
   { id: 'settings', label: 'Settings', icon: Settings, group: 'system' },
 ]
@@ -35,9 +37,9 @@ interface SidebarProps {
 export function Sidebar({ mobileOpen, onClose, isDesktop }: SidebarProps) {
   const { activeView, setActiveView, sidebarCollapsed, toggleSidebar, settings } = useAppStore()
 
-  // The Automation hub (email triage + RSS) is desktop-only. On the web build we
-  // hide it rather than ship a feature that can't run in a browser.
-  const visibleNav = navItems.filter((i) => !(isWeb && i.id === 'automation'))
+  // Email triage + RSS need the desktop runtime, so the web build shows Viral Posts
+  // on its own and hides the rest of the Automation hub (which includes posts).
+  const visibleNav = navItems.filter((i) => isWeb ? i.id !== 'automation' : i.id !== 'posts')
 
   // Labels only collapse on the desktop layout; the mobile drawer is always full-width.
   const collapsed = isDesktop && sidebarCollapsed
@@ -143,7 +145,7 @@ export function Sidebar({ mobileOpen, onClose, isDesktop }: SidebarProps) {
             <div className={`flex items-center gap-2 px-2 py-1.5 rounded-lg ${settings.llm.enabled ? 'bg-primary-500/10' : 'bg-white/5'}`}>
               <div className={`w-1.5 h-1.5 rounded-full ${settings.llm.enabled ? 'bg-primary-400 animate-pulse' : 'bg-slate-600'}`} />
               <span className="text-[10px] text-slate-500 truncate">
-                {settings.llm.enabled ? `AI: ${settings.llm.model}` : 'AI: Disabled'}
+                {settings.llm.enabled ? `AI: ${settings.llm.model || 'pick a model'}` : 'AI: Off'}
               </span>
             </div>
           </div>

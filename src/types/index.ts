@@ -2,7 +2,7 @@
 
 export type Priority = 'high' | 'medium' | 'low'
 export type Status = 'todo' | 'in-progress' | 'done' | 'blocked'
-export type LLMModel = 'gpt-4o' | 'gpt-4o-mini' | 'gpt-4-turbo' | 'gpt-3.5-turbo' | 'claude-3-5-sonnet' | 'claude-3-haiku' | 'gemini-1.5-pro' | 'gemini-1.5-flash' | 'custom'
+export type LLMProvider = 'openai' | 'anthropic' | 'google' | 'custom'
 
 // ─── Projects ────────────────────────────────────────────────────────────────
 
@@ -169,7 +169,7 @@ export interface Newsletter {
 
 export interface ViralPost {
   id: string
-  platform: 'twitter' | 'linkedin' | 'instagram' | 'threads' | 'facebook'
+  platform: 'twitter' | 'linkedin' | 'instagram' | 'threads' | 'facebook' | 'reddit'
   content: string
   hook: string
   hashtags: string[]
@@ -183,8 +183,12 @@ export interface ViralPost {
 
 export interface LLMSettings {
   enabled: boolean
-  model: LLMModel
+  provider: LLMProvider
+  /** The model id sent to the provider, e.g. gpt-4o-mini, claude-haiku-5-5, llama3.2 */
+  model: string
+  /** Optional for the custom provider: a local model needs no key. */
   apiKey: string
+  /** OpenAI-compatible base URL for the custom provider, e.g. http://localhost:11434/v1 */
   customEndpoint?: string
   temperature: number
   maxTokens: number
@@ -209,8 +213,10 @@ export interface AppSettings {
   startOfWeek: 'sunday' | 'monday'
   workingHours: { start: string; end: string }
   notifications: boolean
-  autoSync: boolean
-  syncInterval: number
+  /** Put new tasks straight into the next free slot on the time block calendar. */
+  autoSchedule: boolean
+  /** Soft limit on In Progress cards in the Kanban board (deep work favours few). */
+  wipLimit: number
   emailConfig?: EmailConfig
   rssFeeds: string[]
   llm: LLMSettings

@@ -2,6 +2,9 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
+import { readFileSync } from 'fs'
+
+const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 
 // Web deploy serves the app under /app/ (marketing landing lives at root).
 // Electron loads over file:// and needs relative paths, so it builds with './'.
@@ -56,6 +59,7 @@ export default defineConfig({
     }),
   ],
   base,
+  define: { __APP_VERSION__: JSON.stringify(version) },
   build: {
     outDir: 'dist',
     emptyOutDir: true,

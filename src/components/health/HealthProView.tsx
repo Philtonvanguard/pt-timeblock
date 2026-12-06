@@ -3,7 +3,7 @@ import { Heart, Droplets, Moon, Flame, Footprints, Brain, Apple, Sun, Sunset, St
 import { useAppStore } from '../../store/appStore'
 import { format } from 'date-fns'
 import { motion, AnimatePresence } from 'framer-motion'
-import { generateWellnessRecommendations } from '../llm/llmService'
+import { generateWellnessRecommendations, llmProblem } from '../llm/llmService'
 import type { WellnessRecommendation, HealthMetric } from '../../types'
 import { v4 as uuidv4 } from 'uuid'
 import { RadialBarChart, RadialBar, ResponsiveContainer, Tooltip } from 'recharts'
@@ -65,8 +65,9 @@ export function HealthProView() {
   }
 
   const handleGenerateWithAI = async () => {
-    if (!settings.llm.enabled || !settings.llm.apiKey) {
-      addNotification({ type: 'warning', title: 'AI Not Configured', message: 'Enable AI in Settings to generate personalized recommendations.' })
+    const problem = llmProblem(settings.llm)
+    if (problem) {
+      addNotification({ type: 'warning', title: 'AI not ready', message: problem })
       return
     }
     setIsGenerating(true)
@@ -74,8 +75,8 @@ export function HealthProView() {
       const recs = await generateWellnessRecommendations(settings.llm, today)
       setWellnessRecs(recs)
       addNotification({ type: 'success', title: 'Recommendations Generated', message: 'Your personalized wellness plan is ready!' })
-    } catch (e) {
-      addNotification({ type: 'error', title: 'Generation Failed', message: 'Could not generate recommendations. Check your AI settings.' })
+    } catch (e: any) {
+      addNotification({ type: 'error', title: 'Generation Failed', message: e?.message || 'Could not generate recommendations. Check your AI settings.' })
       loadDefaultRecs()
     } finally {
       setIsGenerating(false)

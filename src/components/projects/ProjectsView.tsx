@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus, FolderKanban, MoreHorizontal, Calendar, Tag, Trash2, Edit, CheckCircle } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { motion, AnimatePresence } from 'framer-motion'
 import { LLMPromptButton } from '../llm/LLMPromptButton'
 import type { Project, Priority, Status } from '../../types'
@@ -112,7 +112,13 @@ export function ProjectsView() {
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                        <LLMPromptButton
+                          compact
+                          category="projects"
+                          projectId={project.id}
+                          context={`Project: ${project.name}. ${project.description || ''} Start ${project.startDate || 'not set'}, due ${project.dueDate || 'not set'}. Existing tasks: ${tasks.filter(t => t.projectId === project.id).map(t => t.title).join('; ') || 'none'}. Answer with a numbered list of concrete next steps.`}
+                        />
                         <button onClick={() => { setEditProject(project); setShowModal(true) }} className="btn-ghost p-1.5">
                           <Edit size={12} />
                         </button>
@@ -147,7 +153,7 @@ export function ProjectsView() {
                       {project.dueDate && (
                         <div className="flex items-center gap-1">
                           <Calendar size={10} />
-                          <span>{format(new Date(project.dueDate), 'MMM d')}</span>
+                          <span>{format(parseISO(project.dueDate), 'MMM d')}</span>
                         </div>
                       )}
                       {project.tags.length > 0 && (

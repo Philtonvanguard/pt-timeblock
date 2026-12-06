@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Sparkles, X, Send, Copy, Check, Loader2 } from 'lucide-react'
+import { Sparkles, X, Send, Copy, Check, Loader2, ListPlus } from 'lucide-react'
 import { useAppStore } from '../../store/appStore'
-import { generateGenericResponse } from './llmService'
+import { generateGenericResponse, llmProblem } from './llmService'
 import { motion, AnimatePresence } from 'framer-motion'
 
 interface LLMPromptButtonProps {
@@ -9,10 +9,23 @@ interface LLMPromptButtonProps {
   context: string
   onResult?: (result: string) => void
   compact?: boolean
+  /** Tasks created from the answer go into this project. */
+  projectId?: string
 }
 
-export function LLMPromptButton({ category, context, onResult, compact = false }: LLMPromptButtonProps) {
-  const { settings, addNotification } = useAppStore()
+/** Bullet and numbered lines of an AI answer, cleaned up as task titles. */
+function actionLines(text: string): string[] {
+  return text.split('\n')
+    .map((l) => l.trim())
+    .filter((l) => /^([-*•]|\d+[.)])\s+/.test(l))
+    .map((l) => l.replace(/^([-*•]|\d+[.)])\s+(\[ \]\s*)?/, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim())
+    .filter((l) => l.length > 2)
+    .map((l) => l.length > 120 ? l.slice(0, 117) + '...' : l)
+    .slice(0, 20)
+}
+
+export function LLMPromptButton({ category, context, onResult, compact = false, projectId }: LLMPromptButtonProps) {
+  const { settings, addNotification, addTask } = useAppStore()
   const [isOpen, setIsOpen] = useState(false)
   const [prompt, setPrompt] = useState(settings.llm.categoryPrompts[category as keyof typeof settings.llm.categoryPrompts] || '')
   const [result, setResult] = useState('')
@@ -21,9 +34,19 @@ export function LLMPromptButton({ category, context, onResult, compact = false }
 
   if (!settings.llm.enabled) return null
 
+  const lines = actionLines(result)
+  const handleAddTasks = () => {
+    for (const title of lines) {
+      addTask({ title, description: 'From AI assistant', status: 'todo', priority: 'medium', projectId, estimatedMinutes: 30, tags: ['ai'], subtasks: [] }, { quiet: true })
+    }
+    addNotification({ type: 'success', title: 'Tasks added', message: `${lines.length} tasks added${settings.autoSchedule ? ' and placed on your calendar' : ''}.` })
+    setIsOpen(false)
+  }
+
   const handleGenerate = async () => {
-    if (!settings.llm.apiKey) {
-      addNotification({ type: 'warning', title: 'API Key Missing', message: 'Add your API key in Settings > AI Configuration.' })
+    const problem = llmProblem(settings.llm)
+    if (problem) {
+      addNotification({ type: 'warning', title: 'AI not ready', message: problem })
       return
     }
     setIsLoading(true)
@@ -77,7 +100,7 @@ export function LLMPromptButton({ category, context, onResult, compact = false }
                   </div>
                   <div>
                     <h2 className="text-sm font-bold text-white">AI Assistant</h2>
-                    <p className="text-xs text-slate-500 capitalize">{category} · {settings.llm.model}</p>
+                    <p className="text-xs text-slate-500"><span className="capitalize">{category}</span> · {settings.llm.model || 'no model set'}</p>
                   </div>
                 </div>
                 <button onClick={() => setIsOpen(false)} className="btn-ghost p-1.5">
@@ -119,6 +142,12 @@ export function LLMPromptButton({ category, context, onResult, compact = false }
                   >
                     {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
                   </button>
+                  {lines.length > 0 && (
+                    <button onClick={handleAddTasks} className="btn-secondary w-full justify-center mt-3 text-xs">
+                      <ListPlus size={14} />
+                      Add {lines.length} steps as tasks
+                    </button>
+                  )}
                 </div>
               )}
             </motion.div>

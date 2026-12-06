@@ -20,17 +20,21 @@ const TimelineView = lazy(() => import('./components/timeline/TimelineView').the
 const VisionBoardView = lazy(() => import('./components/visionboard/VisionBoardView').then(m => ({ default: m.VisionBoardView })))
 const HealthProView = lazy(() => import('./components/health/HealthProView').then(m => ({ default: m.HealthProView })))
 const AutomationView = lazy(() => import('./components/automation/AutomationView').then(m => ({ default: m.AutomationView })))
+const PostsView = lazy(() => import('./components/automation/AutomationView').then(m => ({ default: m.PostsView })))
+const BoardView = lazy(() => import('./components/board/BoardView').then(m => ({ default: m.BoardView })))
 const SettingsView = lazy(() => import('./components/settings/SettingsView').then(m => ({ default: m.SettingsView })))
 
 const views: Record<string, React.ComponentType> = {
   dashboard: Dashboard,
   projects: ProjectsView,
   tasks: TasksView,
+  board: BoardView,
   timeblock: TimeBlockView,
   timeline: TimelineView,
   visionboard: VisionBoardView,
   health: HealthProView,
   automation: AutomationView,
+  posts: PostsView,
   settings: SettingsView,
 }
 
@@ -38,11 +42,13 @@ const viewTitles: Record<string, string> = {
   dashboard: 'Dashboard',
   projects: 'Projects',
   tasks: 'Tasks',
+  board: 'Board',
   timeblock: 'Time Blocks',
   timeline: 'Timeline',
   visionboard: 'Vision Board',
   health: 'Health Pro',
   automation: 'Automation',
+  posts: 'Viral Posts',
   settings: 'Settings',
 }
 
