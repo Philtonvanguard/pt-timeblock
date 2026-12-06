@@ -188,6 +188,8 @@ export interface LLMSettings {
   model: string
   /** Optional for the custom provider: a local model needs no key. */
   apiKey: string
+  /** Key and model of the providers not in use, so one provider's key never reaches another. */
+  saved?: Partial<Record<LLMProvider, { apiKey: string; model: string }>>
   /** OpenAI-compatible base URL for the custom provider, e.g. http://localhost:11434/v1 */
   customEndpoint?: string
   temperature: number

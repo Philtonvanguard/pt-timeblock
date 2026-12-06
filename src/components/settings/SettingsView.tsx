@@ -3,7 +3,8 @@ import { Settings, Sparkles, Mail, Save, Eye, EyeOff, Plus, Trash2, CheckCircle2
 import { useAppStore } from '../../store/appStore'
 import { isWeb } from '../../lib/platform'
 import { motion } from 'framer-motion'
-import { PROVIDERS, DEFAULT_ENDPOINT, listModels, llmProblem, generateGenericResponse } from '../llm/llmService'
+import { PROVIDERS, DEFAULT_ENDPOINT, findModels, llmProblem, generateGenericResponse } from '../llm/llmService'
+import { sameHost, switchProvider } from '../../lib/logic'
 
 const CATEGORY_LABELS: Record<string, string> = {
   projects: 'Projects',
@@ -30,17 +31,22 @@ export function SettingsView() {
   const [aiStatus, setAiStatus] = useState<{ ok: boolean; text: string } | null>(null)
   const llm = settings.llm
   const provider = PROVIDERS.find(p => p.id === llm.provider) || PROVIDERS[0]
+  const keyedEndpoint = useRef(llm.customEndpoint || '')
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
 
   const detectModels = async () => {
     setBusy('detect')
     setAiStatus(null)
     try {
-      const found = await listModels(llm)
+      const { endpoint, models: found } = await findModels(llm)
       setModels(found)
       if (found.length && !found.includes(llm.model)) updateLLMSettings({ model: found[0] })
+      if (endpoint !== llm.customEndpoint) {
+        updateLLMSettings({ customEndpoint: endpoint, ...(sameHost(endpoint, llm.customEndpoint || '') ? {} : { apiKey: '' }) })
+        keyedEndpoint.current = endpoint
+      }
       setAiStatus(found.length
-        ? { ok: true, text: `Connected. Found ${found.length} model${found.length > 1 ? 's' : ''}.` }
+        ? { ok: true, text: `Connected to ${endpoint}. Found ${found.length} model${found.length > 1 ? 's' : ''}.` }
         : { ok: false, text: 'Connected, but the server has no models yet. For Ollama run: ollama pull llama3.2' })
     } catch (e: any) {
       setAiStatus({ ok: false, text: e.message })
@@ -55,7 +61,7 @@ export function SettingsView() {
     setBusy('test')
     setAiStatus(null)
     try {
-      const reply = await generateGenericResponse({ ...llm, enabled: true, maxTokens: 60 }, 'tasks', 'Connection test', 'Reply with one short sentence confirming you are working.')
+      const reply = await generateGenericResponse({ ...llm, enabled: true, maxTokens: 800 }, 'tasks', 'Connection test', 'Reply with one short sentence confirming you are working.')
       setAiStatus({ ok: true, text: `It works. ${llm.model} said: ${reply.trim().slice(0, 160)}` })
       if (!llm.enabled) updateLLMSettings({ enabled: true })
     } catch (e: any) {
@@ -171,7 +177,7 @@ export function SettingsView() {
                       onClick={() => {
                         if (p.id === llm.provider) return
                         setModels([]); setAiStatus(null)
-                        updateLLMSettings({ provider: p.id, model: p.id === 'custom' ? '' : p.models[0] })
+                        updateLLMSettings(switchProvider(llm, p.id, p.id === 'custom' ? '' : p.models[0]))
                       }}
                       className={`p-3 rounded-xl border text-left transition-all ${llm.provider === p.id ? 'border-primary-500 bg-primary-500/10' : 'border-white/5 hover:border-white/10 bg-white/3'}`}
                     >
@@ -193,6 +199,17 @@ export function SettingsView() {
                       placeholder={DEFAULT_ENDPOINT}
                       value={llm.customEndpoint || ''}
                       onChange={e => updateLLMSettings({ customEndpoint: e.target.value })}
+                      onBlur={() => {
+                        // A key belongs to one server. Pointing at another one clears it.
+                        const now = llm.customEndpoint || ''
+                        if (sameHost(now, keyedEndpoint.current)) return
+                        keyedEndpoint.current = now
+                        setModels([])
+                        if (llm.apiKey) {
+                          updateLLMSettings({ apiKey: '' })
+                          setAiStatus({ ok: true, text: 'The address changed, so the old key was cleared. Add a new one only if this server asks for it.' })
+                        }
+                      }}
                     />
                     <button onClick={detectModels} disabled={busy !== ''} className="btn-secondary flex-shrink-0">
                       {busy === 'detect' ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
@@ -237,7 +254,7 @@ export function SettingsView() {
                 </h3>
                 <p className="text-xs text-slate-500 mb-3">
                   {llm.provider === 'custom'
-                    ? 'Leave this empty for a model on your own computer. Fill it in only if your server asks for one.'
+                    ? 'Leave this empty for a model on your own computer. Fill it in only if your server asks for one. Keys for OpenAI, Claude and Gemini are kept apart and never sent here.'
                     : isWeb
                       ? 'Stored on this device. Each request passes through our relay to your provider so the browser can reach it; the key is forwarded, never stored or logged.'
                       : 'Stored on this device and sent only to your provider.'}
@@ -358,7 +375,7 @@ export function SettingsView() {
             <div className="flex items-start gap-3 p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 mb-5">
               <Info size={16} className="text-blue-400 mt-0.5 flex-shrink-0" />
               <p className="text-xs text-blue-300">
-                PT Time Block uses a lightweight CLI approach for email — not an MCP server — so it never consumes your AI tokens. Email credentials are stored locally and encrypted on your device.
+                PT Time Block uses a lightweight CLI approach for email — not an MCP server — so it never consumes your AI tokens. Email credentials are stored only on this device and are not encrypted, so use an app password rather than your main one.
               </p>
             </div>
 

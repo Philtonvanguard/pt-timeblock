@@ -37,10 +37,10 @@ PT Time Block Timeline is a downloadable Electron desktop application that elimi
 PT Time Block Timeline supports **optional** LLM integration. Every module has its own customizable system prompt so the AI behaves exactly how you want it to.
 
 ### Supported Models
-- **OpenAI**: GPT-4o, GPT-4o Mini, GPT-4 Turbo, GPT-3.5 Turbo
-- **Anthropic**: Claude 3.5 Sonnet, Claude 3 Haiku
-- **Google**: Gemini 1.5 Pro, Gemini 1.5 Flash
-- **Custom**: Any OpenAI-compatible endpoint (Ollama, LM Studio, etc.)
+- **Your own model**: Ollama, LM Studio, Jan, llama.cpp or any OpenAI-compatible server. No API key needed. Press Detect models in Settings.
+- **OpenAI, Anthropic, Google**: bring your own key and type any model your account can use.
+
+Each provider keeps its own key. A cloud key is never sent to your own model server, and changing the server address clears the key that went with the old one.
 
 ### Per-Category Prompts
 Each module has its own AI prompt that you can customize:
@@ -53,7 +53,7 @@ Each module has its own AI prompt that you can customize:
 - Newsletters → insight extraction, key takeaways
 - Viral Posts → platform-optimized content generation
 
-> **Privacy**: Your API key is stored locally and encrypted. All AI calls go directly to your chosen provider — no proxy, no middleman.
+> **Privacy**: Your API key is stored on your device, unencrypted, so treat the device and any backup file you export as private. Calls to a model on your own computer or network always go straight there. The desktop app calls cloud providers directly. The web app passes cloud calls through a relay we run, which forwards your key to the provider and does not store it.
 
 ---
 
@@ -117,9 +117,9 @@ For Gmail, generate an App Password at: https://myaccount.google.com/apppassword
 
 ## Data & Privacy
 
-- All data is stored **locally** on your device using encrypted electron-store
+- All data is stored **locally** on your device, in a plain file (desktop) or browser storage (web)
 - No cloud sync, no telemetry, no data collection
-- AI API keys are stored locally and never transmitted to any third party
+- AI API keys are stored locally and sent only to the provider you chose (through our relay in the web app)
 - Email credentials are stored locally and only used for direct IMAP connections
 
 ---

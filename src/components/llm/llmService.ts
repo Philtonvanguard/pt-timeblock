@@ -1,6 +1,6 @@
 import type { LLMSettings, LLMProvider, WellnessRecommendation, ViralPost } from '../../types'
 import { v4 as uuidv4 } from 'uuid'
-import { normalizeBase, isPrivateHost } from '../../lib/logic'
+import { normalizeBase, isPrivateHost, chatModels, stripThinking } from '../../lib/logic'
 
 // The deployed Cloudflare Worker that proxies keyed provider calls (browser CORS,
 // and it translates Anthropic's native API). Set at build time via VITE_LLM_PROXY_URL.
@@ -8,6 +8,8 @@ import { normalizeBase, isPrivateHost } from '../../lib/logic'
 const PROXY_URL = (import.meta.env.VITE_LLM_PROXY_URL as string | undefined)?.replace(/\/$/, '') || ''
 
 export const DEFAULT_ENDPOINT = 'http://localhost:11434/v1'
+// Where Ollama, LM Studio, Jan and llama.cpp listen by default.
+const LOCAL_SERVERS = [11434, 1234, 1337, 8080].map((port) => `http://localhost:${port}/v1`)
 
 export const PROVIDERS: { id: LLMProvider; label: string; hint: string; models: string[] }[] = [
   { id: 'custom', label: 'Your own model', hint: 'Ollama, LM Studio, Jan, llama.cpp or any OpenAI-compatible server. No API key needed.', models: ['llama3.2', 'qwen2.5', 'gemma3', 'mistral', 'phi4'] },
@@ -132,7 +134,13 @@ async function callLLM(s: LLMSettings, systemPrompt: string, userMessage: string
 
   if (!response.ok) throw new Error(`AI error ${response.status}: ${await errorText(response)}`)
   const data = await response.json()
-  return data.choices?.[0]?.message?.content || ''
+  const text = stripThinking(data.choices?.[0]?.message?.content || '')
+  if (!text) {
+    throw new Error(data.choices?.[0]?.finish_reason === 'length'
+      ? `${model} used all its tokens before it answered. Raise Max Tokens in Settings > AI Configuration.`
+      : `${model} sent back an empty answer. Try again or pick another model.`)
+  }
+  return text
 }
 
 /** Model ids the user's own server reports (GET /models). */
@@ -147,7 +155,28 @@ export async function listModels(s: LLMSettings): Promise<string[]> {
   }
   if (!r.ok) throw new Error(`Server answered ${r.status}: ${await errorText(r)}`)
   const data = await r.json()
-  return (data?.data || data?.models || []).map((m: any) => m.id || m.name).filter(Boolean)
+  return chatModels((data?.data || data?.models || []).map((m: any) => m.id || m.name).filter(Boolean))
+}
+
+/**
+ * Models at the typed address. If nothing answers there and it is on this computer, the usual
+ * local ports are tried too, without the key: that belongs to the typed address only.
+ */
+export async function findModels(s: LLMSettings): Promise<{ endpoint: string; models: string[] }> {
+  const typed = s.customEndpoint || DEFAULT_ENDPOINT
+  try {
+    return { endpoint: typed, models: await listModels({ ...s, customEndpoint: typed }) }
+  } catch (problem) {
+    if (!/^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/i.test(normalizeBase(typed))) throw problem
+    for (const endpoint of LOCAL_SERVERS) {
+      if (endpoint === normalizeBase(typed)) continue
+      try {
+        const models = await listModels({ ...s, customEndpoint: endpoint, apiKey: '' })
+        if (models.length) return { endpoint, models }
+      } catch { /* nothing on this port */ }
+    }
+    throw problem
+  }
 }
 
 // ─── Category-Specific Generators ─────────────────────────────────────────────

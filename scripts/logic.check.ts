@@ -1,6 +1,6 @@
 // Run: node scripts/logic.check.ts   (Node 23.6+ strips the types)
 import assert from 'node:assert/strict'
-import { blocksOn, findFreeSlot, blockMinutes, planOrder, normalizeBase, isPrivateHost, composeUrl, postText } from '../src/lib/logic.ts'
+import { blocksOn, findFreeSlot, blockMinutes, planOrder, normalizeBase, isPrivateHost, sameHost, switchProvider, chatModels, stripThinking, composeUrl, postText } from '../src/lib/logic.ts'
 
 const work = { start: '09:00', end: '18:00' }
 const day = '2026-12-07'
@@ -48,6 +48,30 @@ assert.ok(isPrivateHost('http://192.168.1.20:1234/v1'))
 assert.ok(isPrivateHost('http://[::1]:11434/v1'))
 assert.ok(!isPrivateHost('https://api.together.xyz/v1'))
 assert.ok(!isPrivateHost('not a url'))
+assert.ok(isPrivateHost('http://mypc:11434/v1'))
+assert.ok(isPrivateHost('http://100.101.2.3:11434/v1'))
+assert.ok(!isPrivateHost('http://100.20.2.3/v1'))
+
+// Keys stay with their own provider, there and back.
+const openai: any = { provider: 'openai', model: 'gpt-4o', apiKey: 'cloud-key', customEndpoint: 'http://localhost:11434/v1' }
+const own: any = { ...openai, ...switchProvider(openai, 'custom', '') }
+assert.equal(own.apiKey, '')
+assert.equal(own.model, '')
+const own2: any = { ...own, model: 'gemma3:4b' }
+const back: any = { ...own2, ...switchProvider(own2, 'openai', 'gpt-4o-mini') }
+assert.equal(back.apiKey, 'cloud-key')
+assert.equal(back.model, 'gpt-4o')
+const again: any = { ...back, ...switchProvider(back, 'custom', '') }
+assert.deepEqual([again.apiKey, again.model], ['', 'gemma3:4b'])
+assert.deepEqual(switchProvider(openai, 'openai', 'x'), {})
+
+assert.ok(sameHost('localhost:11434', 'http://localhost:11434/v1/'))
+assert.ok(!sameHost('http://localhost:11434', 'http://localhost:1234'))
+assert.deepEqual(chatModels(['text-embedding-nomic-embed-text-v1.5', 'gemma3:4b']), ['gemma3:4b'])
+assert.equal(stripThinking('<think>plan {"a":1}</think>\n{"b":2}'), '{"b":2}')
+assert.equal(stripThinking('still going</think>Answer'), 'Answer')
+assert.equal(stripThinking('<think>cut off'), '')
+assert.equal(stripThinking('Plain answer'), 'Plain answer')
 
 const post = { platform: 'reddit' as const, content: 'Body text', hook: 'My title', hashtags: ['x'] }
 assert.equal(postText(post), 'Body text')

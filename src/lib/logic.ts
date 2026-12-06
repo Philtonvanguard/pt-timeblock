@@ -1,6 +1,6 @@
 // Pure helpers with no React, store or browser dependencies, so they can be
 // checked with plain Node: `node scripts/logic.check.ts`.
-import type { TimeBlock, Task, ViralPost } from '../types'
+import type { TimeBlock, Task, ViralPost, LLMSettings, LLMProvider } from '../types'
 
 // ─── Time ─────────────────────────────────────────────────────────────────────
 
@@ -81,11 +81,36 @@ export function isPrivateHost(url: string): boolean {
     return false
   }
   return (
-    h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') ||
+    h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.ts.net') ||
+    !/[.:]/.test(h) || // localhost, or a bare machine name on the home network
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || // Tailscale
     h === '::1' || h === '0.0.0.0' || /^127\./.test(h) || /^10\./.test(h) ||
     /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
   )
 }
+
+/** Same server? Compared before a saved key is reused for an edited address. */
+export function sameHost(a: string, b: string): boolean {
+  try {
+    return new URL(normalizeBase(a)).host === new URL(normalizeBase(b)).host
+  } catch {
+    return false
+  }
+}
+
+/** Change provider. The old provider's key and model are put away, and the new one's come back. */
+export function switchProvider(s: LLMSettings, to: LLMProvider, defaultModel: string): Partial<LLMSettings> {
+  if (to === s.provider) return {}
+  const saved = { ...s.saved, [s.provider]: { apiKey: s.apiKey, model: s.model } }
+  const next = saved[to]
+  return { provider: to, saved, apiKey: next?.apiKey || '', model: next?.model || defaultModel }
+}
+
+/** Chat models only: servers also list embedding models, which cannot answer. */
+export const chatModels = (ids: string[]) => ids.filter((id) => !/embed|rerank|whisper/i.test(id))
+
+/** The answer without a reasoning model's <think> section. */
+export const stripThinking = (t: string) => t.replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').replace(/^[\s\S]*<\/think>/i, '').trim()
 
 // ─── Sharing posts ────────────────────────────────────────────────────────────
 
