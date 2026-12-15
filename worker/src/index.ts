@@ -28,12 +28,6 @@ const CORS = {
   'Access-Control-Max-Age': '86400',
 }
 
-// Map the app's internal model ids to real provider model names.
-const ANTHROPIC_MODELS: Record<string, string> = {
-  'claude-3-5-sonnet': 'claude-3-5-sonnet-latest',
-  'claude-3-haiku': 'claude-3-haiku-20240307',
-}
-
 const ANTHROPIC_VERSION = '2023-06-01'
 
 interface ChatBody {
@@ -105,7 +99,7 @@ export default {
 }
 
 async function callAnthropic(body: ChatBody, key: string): Promise<Response> {
-  const model = ANTHROPIC_MODELS[body.model] || body.model
+  const model = body.model
   const system = body.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n')
   const messages = body.messages
     .filter((m) => m.role === 'user' || m.role === 'assistant')
